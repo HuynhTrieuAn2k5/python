@@ -20,6 +20,18 @@
     .volume { display: flex; align-items: center; gap: 8px; margin-left: auto; color: #b1c0df; font-size: 13px; }
     input { width: 100px; min-height: 32px; accent-color: #f3c84b; }
     .help { color: #8996b0; font-size: 12px; line-height: 1.6; margin: 10px 2px 0; }
+    dialog { width: min(92vw, 520px); border: 1px solid #394765; border-radius: 12px; padding: 20px; background: #10192b; color: #e1e9ff; font: inherit; }
+    dialog::backdrop { background: #000b; }
+    dialog h2 { margin: 0 0 14px; font-size: 18px; }
+    .music-option { display: grid; gap: 7px; margin: 14px 0; color: #b1c0df; font-size: 13px; }
+    .music-option input[type="file"], .music-option input[type="url"] { width: 100%; padding: 8px; border: 1px solid #394765; border-radius: 7px; background: #091222; color: #e1e9ff; font: inherit; }
+    .dialog-help, .music-status { color: #8996b0; font-size: 12px; line-height: 1.5; }
+    .music-status { min-height: 1.5em; color: #f3c84b; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
+    .external-player { margin-top: 14px; overflow: hidden; border: 1px solid #25304b; border-radius: 12px; background: #040812; }
+    .external-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
+    .external-player.tiktok iframe { width: min(100%, 360px); aspect-ratio: 9 / 16; margin: auto; }
+    button:disabled, input:disabled { opacity: .55; cursor: not-allowed; }
     @media (max-width: 520px) {
       .volume { margin-left: 0; width: 100%; }
       .volume input { flex: 1; width: auto; min-width: 130px; touch-action: pan-x; }
@@ -35,13 +47,33 @@
     <button id="slower" type="button" aria-label="Giảm tốc độ">− Tốc độ</button>
     <span id="speed-level" aria-live="polite" style="font-size:13px;color:#b1c0df">Tốc độ 1.00×</span>
     <button id="faster" type="button" aria-label="Tăng tốc độ">+ Tốc độ</button>
+    <button id="choose-music" type="button">Chọn nhạc</button>
     <button id="music" type="button">Bật nhạc</button>
     <button id="mute" type="button">Tắt tiếng</button>
     <label class="volume">Âm lượng <input id="volume" type="range" min="0" max="100" value="40"><span id="level">40%</span></label>
   </div>
-  <p class="help">Phím tắt: Space tạm dừng · R chạy lại · ↑/↓ chỉnh tốc độ · M bật/tắt nhạc · +/- chỉnh âm lượng · 0 tắt tiếng</p>
+  <p class="help">Phím tắt: Space tạm dừng · R chạy lại · ↑/↓ chỉnh tốc độ · M bật/tắt nhạc · +/- chỉnh âm lượng · 0 tắt tiếng. Nhạc từ YouTube/TikTok/Facebook phát trong trình phát chính thức.</p>
+  <p id="music-status" class="music-status" role="status" aria-live="polite"></p>
+  <div id="external-player" class="external-player" hidden></div>
   <audio id="song" src="assets/Christmas.mp3" preload="none" loop></audio>
 </main>
+<dialog id="music-dialog" aria-labelledby="music-dialog-title">
+  <form id="music-form">
+    <h2 id="music-dialog-title">Chọn nguồn nhạc</h2>
+    <label class="music-option">Chọn tệp âm thanh từ thiết bị
+      <input id="music-file" type="file" accept="audio/*">
+    </label>
+    <label class="music-option">Hoặc dán link âm thanh / video
+      <input id="music-url" type="url" inputmode="url" placeholder="https://..." autocomplete="url">
+    </label>
+    <p class="dialog-help">Hỗ trợ tệp âm thanh, link trực tiếp tới tệp âm thanh, hoặc link video YouTube, TikTok và Facebook công khai. Link mạng xã hội mở bằng trình phát chính thức của nền tảng.</p>
+    <p id="dialog-status" class="music-status" role="status" aria-live="polite"></p>
+    <div class="dialog-actions">
+      <button id="cancel-music" type="button">Hủy</button>
+      <button type="submit">Dùng nhạc này</button>
+    </div>
+  </form>
+</dialog>
 <script>
 (() => {
   const canvas = document.querySelector('#scene');
@@ -49,10 +81,18 @@
   const song = document.querySelector('#song');
   const playButton = document.querySelector('#play');
   const musicButton = document.querySelector('#music');
+  const chooseMusicButton = document.querySelector('#choose-music');
   const muteButton = document.querySelector('#mute');
   const volumeInput = document.querySelector('#volume');
   const level = document.querySelector('#level');
   const speedLevel = document.querySelector('#speed-level');
+  const musicDialog = document.querySelector('#music-dialog');
+  const musicForm = document.querySelector('#music-form');
+  const musicFileInput = document.querySelector('#music-file');
+  const musicUrlInput = document.querySelector('#music-url');
+  const dialogStatus = document.querySelector('#dialog-status');
+  const musicStatus = document.querySelector('#music-status');
+  const externalPlayer = document.querySelector('#external-player');
   const W = canvas.width, H = canvas.height, cx = 358, base = 586, treeH = 437, radius = 212;
   const colors = { green0:'#0b3e2d', green1:'#176b40', green2:'#218f4a', green3:'#30bd60', gold:'#f3c84b', soft:'#b17c27', red:'#de4765', blue:'#6ea7f5', cyan:'#65c5ad', purple:'#9878b7', snow:'#e1e9ff', gray:'#7d88a0' };
   let seed = 240122;
@@ -71,7 +111,7 @@
   const bulbs=Array.from({length:74},()=>{const y=.075+random()*.835,phi=random()*Math.PI*2,r=(1-y)*(1.003+random()*.035);return{x:Math.cos(phi)*r,y,z:Math.sin(phi)*r,g:'@O*#'[Math.floor(random()*4)],phase:random()*Math.PI*2,color:bulbColors[Math.floor(random()*bulbColors.length)]};});
   const flakes=Array.from({length:220},()=>({x:random()*W,y:random()*H,speed:12+random()*29,drift:random()*Math.PI*2,g:'++·**..'[Math.floor(random()*7)],shade:Math.floor(random()*3)}));
   let time=0, speed=1, paused=false, last=performance.now(), volumeBeforeMute=.4;
-  let volumeValue=.4, audioContext=null, audioGain=null;
+  let volumeValue=.4, sourceType='audio', objectUrl=null;
   const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
   const smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
   function text(s,x,y,color='#7d88a0',size=12){ctx.fillStyle=color;ctx.font=`${size}px Consolas, monospace`;ctx.fillText(s,x,y);}
@@ -93,7 +133,7 @@
     text(`◆ t ${time.toFixed(2)}s`,620,25,colors.gold);
     if(time>=8.2)text('M E R R Y   C H R I S T M A S   2 0 2 6',200,751,colors.gold);
     text('@cfs.ascii',20,787);text(`-rotation ${((rot*180/Math.PI)%360).toFixed(2)}°   -lights x${lightCount}`,20,805);text(`-letters ${grid.size.toLocaleString()}`,20,823);
-    const state=song.paused?'PAUSED':volumeValue===0?'MUTED':`${Math.round(volumeValue*100)}%`;
+    const state=sourceType==='embed'?'PLAYER':sourceType==='none'?'OFF':song.paused?'PAUSED':volumeValue===0?'MUTED':`${Math.round(volumeValue*100)}%`;
     text(`-music ${state}`,20,841,colors.soft);
   }
   function frame(now){const dt=Math.min((now-last)/1000,.05);last=now;if(!paused)time+=dt;draw();requestAnimationFrame(frame);}
@@ -102,18 +142,127 @@
   document.querySelector('#slower').addEventListener('click',()=>changeSpeed(-.25));
   document.querySelector('#faster').addEventListener('click',()=>changeSpeed(.25));
   document.querySelector('#restart').addEventListener('click',()=>{time=0;paused=false;last=performance.now();playButton.textContent='Tạm dừng';if(!song.paused)song.currentTime=0;});
-  async function prepareAudio(){
-    const AudioContextClass=window.AudioContext||window.webkitAudioContext;
-    if(AudioContextClass&&!audioContext){audioContext=new AudioContextClass();audioGain=audioContext.createGain();audioGain.gain.value=volumeValue;const source=audioContext.createMediaElementSource(song);source.connect(audioGain);audioGain.connect(audioContext.destination);}
-    if(audioContext&&audioContext.state==='suspended')await audioContext.resume();
+  function setAudioControls(enabled){
+    musicButton.disabled=!enabled;
+    muteButton.disabled=!enabled;
+    volumeInput.disabled=!enabled;
+    musicButton.textContent=enabled?(song.paused?'Bật nhạc':'Tắt nhạc'):'Bật nhạc';
   }
-  async function startMusic(){try{await prepareAudio();song.volume=volumeValue;await song.play();musicButton.textContent='Tắt nhạc';}catch{musicButton.textContent='Bật nhạc';}}
+  function clearCurrentSource(){
+    sourceRevision++;
+    sourceType='none';
+    musicStatus.textContent='';
+    song.pause();
+    song.removeAttribute('src');
+    song.load();
+    externalPlayer.replaceChildren();
+    externalPlayer.hidden=true;
+    externalPlayer.classList.remove('tiktok');
+    if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}
+  }
+  function setAudioSource(src, localFile=false){
+    clearCurrentSource();
+    sourceType='audio';
+    if(localFile){objectUrl=URL.createObjectURL(src);song.src=objectUrl;}
+    else song.src=src;
+    song.volume=volumeValue;
+    song.load();
+    setAudioControls(true);
+    musicStatus.textContent='Đã chọn nhạc. Nhấn “Bật nhạc” nếu trình duyệt không tự phát.';
+  }
+  function socialPlayerFor(rawUrl){
+    const url=new URL(rawUrl);
+    if(!['http:','https:'].includes(url.protocol))throw new Error('Link phải bắt đầu bằng http:// hoặc https://.');
+    const host=url.hostname.toLowerCase().replace(/^www\./,'');
+    let playerUrl, provider;
+    if(['youtube.com','m.youtube.com','music.youtube.com','youtu.be'].includes(host)){
+      const id=host==='youtu.be'?url.pathname.split('/').filter(Boolean)[0]:url.searchParams.get('v')||url.pathname.match(/^\/(?:embed|shorts|live)\/([^/?]+)/)?.[1];
+      if(!id||!/^[\w-]{11}$/.test(id))throw new Error('Link YouTube không hợp lệ hoặc không chứa mã video.');
+      playerUrl=`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&controls=1&playsinline=1`;
+      provider='youtube';
+    }else if(['tiktok.com','m.tiktok.com','vm.tiktok.com','vt.tiktok.com'].includes(host)){
+      const id=url.pathname.match(/\/video\/(\d+)/)?.[1];
+      if(!id)throw new Error('TikTok cần link video đầy đủ (dạng /@ten/video/...). Link rút gọn chưa được hỗ trợ.');
+      playerUrl=`https://www.tiktok.com/player/v1/${id}?autoplay=1&music_info=0&description=0`;
+      provider='tiktok';
+    }else if(['facebook.com','m.facebook.com','web.facebook.com','fb.watch'].includes(host)){
+      const isVideoPath=/\/(?:videos|reel|watch)\/?/.test(url.pathname)||url.searchParams.has('v')||host==='fb.watch';
+      if(!isVideoPath)throw new Error('Link Facebook cần trỏ tới video hoặc reel công khai.');
+      playerUrl=`https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false`;
+      provider='facebook';
+    }
+    return provider?{playerUrl,provider}:null;
+  }
+  function showSocialPlayer(player){
+    clearCurrentSource();
+    sourceType='embed';
+    const iframe=document.createElement('iframe');
+    iframe.src=player.playerUrl;
+    iframe.title=`Trình phát ${player.provider}`;
+    iframe.allow='autoplay; encrypted-media; picture-in-picture; web-share';
+    iframe.allowFullscreen=true;
+    iframe.referrerPolicy='strict-origin-when-cross-origin';
+    externalPlayer.classList.toggle('tiktok',player.provider==='tiktok');
+    externalPlayer.append(iframe);
+    externalPlayer.hidden=false;
+    setAudioControls(false);
+    musicStatus.textContent='Đang dùng trình phát chính thức. Dùng điều khiển trên trình phát để phát và chỉnh âm lượng.';
+  }
+  let sourceRevision=0;
+  async function startMusic(){
+    const revision=sourceRevision;
+    try{
+      await song.play();
+      if(revision!==sourceRevision)return;
+      musicButton.textContent='Tắt nhạc';
+      musicStatus.textContent='';
+    }catch(error){
+      if(revision!==sourceRevision)return;
+      musicButton.textContent='Bật nhạc';
+      musicStatus.textContent=`Không phát được nhạc: ${error.message||'trình duyệt đã chặn hoặc định dạng không được hỗ trợ.'}`;
+    }
+  }
+  chooseMusicButton.addEventListener('click',()=>{dialogStatus.textContent='';musicDialog.showModal();});
+  document.querySelector('#cancel-music').addEventListener('click',()=>musicDialog.close());
+  musicFileInput.addEventListener('change',()=>{if(musicFileInput.files.length)musicUrlInput.value='';});
+  musicUrlInput.addEventListener('input',()=>{if(musicUrlInput.value)musicFileInput.value='';});
+  musicForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const file=musicFileInput.files[0];
+    const rawUrl=musicUrlInput.value.trim();
+    if(file){
+      if(file.type&&!file.type.startsWith('audio/')){dialogStatus.textContent='Tệp đã chọn không được nhận diện là âm thanh.';return;}
+      setAudioSource(file,true);
+      musicDialog.close();
+      await startMusic();
+      return;
+    }
+    if(!rawUrl){dialogStatus.textContent='Hãy chọn tệp âm thanh hoặc dán một đường link.';return;}
+    try{
+      const url=new URL(rawUrl);
+      if(!['http:','https:'].includes(url.protocol))throw new Error('Link phải bắt đầu bằng http:// hoặc https://.');
+      const player=socialPlayerFor(url.href);
+      if(player){
+        showSocialPlayer(player);
+        musicDialog.close();
+        return;
+      }
+      setAudioSource(url.href);
+      musicDialog.close();
+      await startMusic();
+    }catch(error){
+      dialogStatus.textContent=error instanceof TypeError?'Link không hợp lệ. Hãy kiểm tra lại địa chỉ.':error.message;
+    }
+  });
   musicButton.addEventListener('click',async()=>{if(song.paused)await startMusic();else{song.pause();musicButton.textContent='Bật nhạc';}});
   muteButton.addEventListener('click',()=>{if(volumeValue>0){volumeBeforeMute=volumeValue;volumeInput.value=0;}else{volumeInput.value=Math.round((volumeBeforeMute||.4)*100);}syncVolume();});
-  function syncVolume(){volumeValue=Number(volumeInput.value)/100;if(volumeValue>0)volumeBeforeMute=volumeValue;song.volume=volumeValue;if(audioGain)audioGain.gain.setTargetAtTime(volumeValue,audioContext.currentTime,.015);level.textContent=`${volumeInput.value}%`;muteButton.textContent=volumeValue===0?'Bật tiếng':'Tắt tiếng';}
+  function syncVolume(){volumeValue=Number(volumeInput.value)/100;if(volumeValue>0)volumeBeforeMute=volumeValue;song.volume=volumeValue;level.textContent=`${volumeInput.value}%`;muteButton.textContent=volumeValue===0?'Bật tiếng':'Tắt tiếng';}
   volumeInput.addEventListener('input',syncVolume);volumeInput.addEventListener('change',syncVolume);syncVolume();
   window.addEventListener('keydown',e=>{if(['INPUT','BUTTON'].includes(document.activeElement.tagName))return;if(e.code==='Space'){e.preventDefault();playButton.click();}else if(e.key.toLowerCase()==='r')document.querySelector('#restart').click();else if(e.key.toLowerCase()==='m')musicButton.click();else if(e.key==='+'||e.key==='=')volumeInput.value=Math.min(100,Number(volumeInput.value)+5),volumeInput.dispatchEvent(new Event('input'));else if(e.key==='-')volumeInput.value=Math.max(0,Number(volumeInput.value)-5),volumeInput.dispatchEvent(new Event('input'));else if(e.key==='0')muteButton.click();else if(e.key==='ArrowUp')changeSpeed(.25);else if(e.key==='ArrowDown')changeSpeed(-.25);});
-  song.addEventListener('error',()=>{musicButton.title='Không tải được assets/Christmas.mp3';});
+  song.addEventListener('playing',()=>{musicButton.textContent='Tắt nhạc';musicStatus.textContent='';});
+  song.addEventListener('pause',()=>{if(sourceType==='audio')musicButton.textContent='Bật nhạc';});
+  song.addEventListener('error',()=>{if(sourceType==='audio')musicStatus.textContent='Không tải hoặc phát được nguồn nhạc. Hãy kiểm tra link, định dạng âm thanh hoặc quyền truy cập.';});
+  window.addEventListener('beforeunload',()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);});
   requestAnimationFrame(frame);
 })();
 </script>
